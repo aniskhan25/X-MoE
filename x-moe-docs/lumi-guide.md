@@ -96,6 +96,12 @@ XMOE_LOG_TOKEN_DROP=1 ./run_exp_training.sh training X-MoE-4D     # then: grep t
 
 ## Schedule
 
-LUMI's January 2027 maintenance installs ROCm 7.2. The r64 image may stop working; the r72 image is the one
-primus-demo already runs on today's driver (one node). Run `XMOE_IMAGE=r72` through `setup_env_lumi.sh` and
-`env_validate` after the maintenance.
+Scheduled LUMI outages (LUMI status service, 2026-12-01):
+
+- **Monday 7 December 2026, 08:00-22:00 EET:** kernel security update; no jobs run. Login nodes stay reachable.
+- **11-29 January 2027:** software upgrade; LUMI is offline. It installs ROCm 7.2, after which the r64 image may
+  stop working.
+
+Tiers 0-2 on the r64 image therefore have to finish by 10 January. The r72 image is the one primus-demo already
+runs on today's driver (one node). After the upgrade, run `XMOE_IMAGE=r72` through `setup_env_lumi.sh` and
+`env_validate` again.
