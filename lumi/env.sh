@@ -22,7 +22,7 @@ export XMOE_IMAGE="${XMOE_IMAGE:-r64}"
 
 _laif=/appl/local/laifs/containers
 case "$XMOE_IMAGE" in
-    r64) export XMOE_SIF="$_laif/lumi-multitorch-u24r64f21m43t29-20260319_153422/lumi-multitorch-full-u24r64f21m43t29-20260319_153422.sif" ;;
+    r64) export XMOE_SIF="$_laif/lumi-multitorch-u24r64f21m43t29-20261123_101228/lumi-multitorch-full-u24r64f21m43t29-20261123_101228.sif" ;;
     r72) export XMOE_SIF="$_laif/lumi-multitorch-u24r72f21m50t211-20261028_090706/lumi-multitorch-plus-u24r72f21m50t211-20261028_090706.sif" ;;
     *)   echo "lumi/env.sh: XMOE_IMAGE must be r64 or r72 (got '$XMOE_IMAGE')" >&2; return 1 ;;
 esac

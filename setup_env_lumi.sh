@@ -46,6 +46,9 @@ import deepspeed
 repo = os.path.realpath(".")
 print(f"deepspeed {deepspeed.__version__} from {deepspeed.__file__}")
 assert os.path.realpath(deepspeed.__file__).startswith(repo), "the container's DeepSpeed shadows the X-MoE fork"
+import megatron   # the image's Megatron-Core also installs as `megatron`
+print(f"megatron from {megatron.__file__}")
+assert os.path.realpath(megatron.__file__).startswith(repo), "the container's Megatron-Core shadows Megatron-DeepSpeed-X-MoE"
 
 for mod in ("megatron", "apex.normalization.fused_layer_norm", "apex.optimizers",
             "apex.contrib.layer_norm.layer_norm", "flash_attn.flash_attn_interface", "triton", "mpi4py"):
