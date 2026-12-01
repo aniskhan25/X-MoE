@@ -1,0 +1,91 @@
+# X-MoE-4D on LUMI-G: reproduction report
+
+Status: **code audit done; no LUMI run yet.** The LUMI columns are filled in tier by tier
+(see `x-moe-docs/lumi-guide.md` for the commands). Each tier needs a go/no-go before the next.
+
+## 1. Claims and LUMI results
+
+MFU = TFLOP/s per GCD / 191.5. Paper values are from the README and `blogs/x-moe-4d/README.md`.
+
+| # | Claim (Frontier) | Paper | LUMI | Ratio | Verdict |
+|---|---|---|---|---|---|
+| 1 | 1T, X-MoE-4D, 960 GCDs | 24.8 % MFU, 45.5 PFLOP/s | | | |
+| 2 | 1T, X-MoE, 1,024 GCDs | 10.4 % MFU, 20.3 PFLOP/s | | | |
+| 3 | 537B, X-MoE-4D against X-MoE | 35.4 % against 11.7 % | | | |
+| 4 | 173B weak scaling, X-MoE-4D, up to 1,152 GCDs | 36 % MFU | | | |
+| 5 | 173B weak scaling, X-MoE, 256 → 1,024 GCDs | 15.4 % → 9.4 % | | | |
+| 6 | 173B strong scaling, 19,200 seq., X-MoE-4D 288 → 2,304 GCDs | 325.7 s → 43.1 s | | | |
+| 7 | Same, X-MoE 256 → 2,048 GCDs | 747.1 s → 139.6 s | | | |
+| 8 | ELM-PP plan against full recompute, 480 GCDs | +6.4 % (537B), +15.3 % (1T) | | | |
+| 9 | EP sweep, time per layer | 84 ms (EP 8) → 241 (EP 128) → 501 ms (EP 512) | | | |
+| 10 | Run-to-run spread, 1T | 0.4 % (X-MoE-4D) against 11.8 % (X-MoE) | | | |
+| 11 | 63B on 32 GCDs (`main_results`) | not in the paper | | | |
+| 12 | Megatron-Core MoE (Primus) on the same layouts | not in the paper | | | |
+
+## 2. Findings from the code audit (no GPU time)
+
+**The headline numbers are consistent with the logged formula.** `lumi/model_flops.py` reproduces
+`megatron/utils.py:throughput_calculator`. 45.5 PFLOP/s on 960 GCDs is 47.4 TFLOP/s per GCD, 24.75 % MFU, and
+a 74.8 s iteration at GBS 4,096. X-MoE's 20.3 PFLOP/s on 1,024 GCDs is a 167.8 s iteration. The formula is the
+standard Megatron one (projections, attention, top-k expert GEMMs, LM head, backward = 2 × forward, recomputation
+not counted), and the 191.5 TFLOP/s peak is the MI250X's 383 TFLOP/s BF16 split over its two GCDs.
+
+**Caveats for reading them:**
+- **Per GCD against total.** The 173B strong-scaling speedup of 3.24× compares 2,304 GCDs with 2,048. Per GCD it is
+  58.6 against 20.4 TFLOP/s, 2.88×. The 1T comparison (960 against 1,024 GCDs) favours X-MoE-4D slightly the other way.
+- **Attention is counted over the full s × s matrix** although training is causal. That is 10.4 % of the FLOPs of
+  the 1T model. Counting it causal lowers the 1T MFU from 24.8 % to 23.5 %. This is the common convention and applies
+  to every system, so the ratios do not change.
+- **Dropped tokens are counted as computed.** X-MoE and X-MoE-4D run with token dropping at capacity factor 1.25
+  (`MOE_DROP_TOKEN=true`; the template passes `--moe-train-capacity-factor` twice, 1.0 then 1.25, and the last one
+  wins). The padding-free path skips dropped tokens, but the FLOP count assumes every token reaches its top-k experts.
+  `XMOE_LOG_TOKEN_DROP=1` (added in `deepspeed/moe/moe_v2.py`) measures the share on LUMI. In 15-iteration runs from
+  random initialisation the router is still unbalanced, so the share may not be small. DeepSpeed-MoE pads to capacity
+  instead, so it computes more than it is credited for.
+- **Baseline tuning.** Each baseline's layout is fixed in the scripts (for example X-MoE 173B: EP 128, TP 2 on 256
+  GCDs). Whether these are its best configurations is checked with a small EP/TP sweep at Tier 2.
+
+**Bugs and risks found:**
+1. Primus-Turbo fork (`primus_turbo/csrc/kernels/grouped_gemm/ck_grouped_gemm.cu:305-312`): the step that zeroes the
+   weight gradient of experts without tokens is commented out, and the buffer comes from `at::empty`. Tested by
+   `tests/xmoe/test_grouped_gemm.py`. It affects the `PrimusGroupGEMM` variant only. `autorun_frontier.sh` uses that
+   variant for all three 537B planner-ablation runs (claim 8) and lists it first for the 1T run on 960 GCDs (claim 1).
+2. `frontier_xmoe_4d.slurm.template:416-418` exports `RANK`, `WORLD_SIZE`, `LOCAL_RANK` from the batch shell, so
+   every task sees rank 0 before Megatron overwrites them. The planner's rank-0 checks and its GPU-memory probe
+   (`deepspeed/moe/planner/memory_calculator.py`) then run on every rank as rank 0. Fixed in the LUMI template.
+3. `autorun_frontier.sh` leaves `{{COLLECT_PROFILING_CACHE}}`, and in the EP path `{{RUN_PLANNER}}`, `{{UNEVEN_PP}}`
+   and `{{DYNAMIC_CHECKPOINT}}`, unfilled, and never overrides the 10-minute walltime. Not ported; the LUMI
+   launcher's `custom` mode replaces it.
+4. The Frontier template has no CPU binding (`-c6`) and requests no GPUs in `#SBATCH`.
+5. The strong-scaling batch (19,200 sequences) and the 173B weak-scaling batches are not in the scripts.
+6. ELM-PP may change the global batch (`effective_global_batch_size`); compare the batch each run actually used.
+
+## 3. Frontier against LUMI profiles
+
+Single-node per-layer forward times (`utils/compare_profiles.py`), LUMI / Frontier:
+
+| Model shape | GEMM | all-to-all | Notes |
+|---|---|---|---|
+| 63B (d5120, e128) | | | |
+| 173B (d7168, e256) | | | |
+| 1T (d7168, e512) | | | |
+
+## 4. LUMI-specific tuning
+
+| Change | Baseline | Result |
+|---|---|---|
+| CPU binding against none (`-c6`) | | |
+| `FI_MR_CACHE_MONITOR` userfaultfd against kdreg2 | | |
+| `NCCL_CROSS_NIC`, FI_CXI queue sizes | | |
+| Planner re-profiled on LUMI against Frontier profiles | | |
+| Placement within one Dragonfly group (`--switches`) | | |
+| r72 image (ROCm 7.2) against r64 | | |
+
+## 5. Budget used
+
+| Tier | Planned GPU-hours | Used | Decision |
+|---|---|---|---|
+| 0 | ~100 | | |
+| 1 | ~500 | | |
+| 2 | ~2–3k | | |
+| 3 | ~6–10k | | |

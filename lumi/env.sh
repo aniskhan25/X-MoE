@@ -1,0 +1,50 @@
+# X-MoE-4D environment on LUMI-G. Source it, in the login shell and in batch scripts:
+#
+#   XMOE_IMAGE=r64 source lumi/env.sh                     # r64 (default) or r72
+#
+# Defaults: project_462000131, with venvs and caches in /scratch/project_462000131/anisrahm. Override with
+# SBATCH_ACCOUNT and XMOE4D_ROOT.
+#
+# r64: LUMI AI Factory image with ROCm 6.4.4 and torch 2.9.1, the closest match to the Frontier stack of the
+#      paper (ROCm 6.4.1, torch 2.9.1). Used for the reproduction runs.
+# r72: LUMI AI Factory "plus" image with ROCm 7.2 and torch 2.11, the image of primus-demo. It keeps working
+#      after the January 2027 maintenance, which moves LUMI to ROCm 7.2.
+# Each image gets its own venv and torch-extension cache, because compiled extensions differ between them.
+
+XMOE_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export XMOE_REPO
+export SBATCH_ACCOUNT="${SBATCH_ACCOUNT:-project_462000131}"          # read by sbatch
+export SLURM_ACCOUNT="${SLURM_ACCOUNT:-$SBATCH_ACCOUNT}"               # srun
+export SALLOC_ACCOUNT="${SALLOC_ACCOUNT:-$SBATCH_ACCOUNT}"             # salloc
+export XMOE4D_ROOT="${XMOE4D_ROOT:-/scratch/project_462000131/anisrahm}"
+export PRIMUS_DEMO="${PRIMUS_DEMO:-$XMOE4D_ROOT/primus-demo}"
+export XMOE_IMAGE="${XMOE_IMAGE:-r64}"
+
+_laif=/appl/local/laifs/containers
+case "$XMOE_IMAGE" in
+    r64) export XMOE_SIF="$_laif/lumi-multitorch-u24r64f21m43t29-20260319_153422/lumi-multitorch-full-u24r64f21m43t29-20260319_153422.sif" ;;
+    r72) export XMOE_SIF="$_laif/lumi-multitorch-u24r72f21m50t211-20261028_090706/lumi-multitorch-plus-u24r72f21m50t211-20261028_090706.sif" ;;
+    *)   echo "lumi/env.sh: XMOE_IMAGE must be r64 or r72 (got '$XMOE_IMAGE')" >&2; return 1 ;;
+esac
+unset _laif
+[ -f "$XMOE_SIF" ] || echo "lumi/env.sh: WARNING: $XMOE_SIF not found; list the images with: ls /appl/local/laifs/containers/" >&2
+
+export XMOE_VENV="$XMOE4D_ROOT/venv-$XMOE_IMAGE"
+export TORCH_EXTENSIONS_DIR="$XMOE4D_ROOT/torch-extensions-$XMOE_IMAGE"
+
+module --force purge
+module load Local-LAIF lumi-aif-singularity-bindings
+
+# --- Network (RCCL over Slingshot-11). The container ships the aws-ofi plugin. ---
+export NCCL_SOCKET_IFNAME=hsn0,hsn1,hsn2,hsn3   # without it, RCCL bootstraps over the management NIC
+export NCCL_NET_GDR_LEVEL=PHB
+export FI_MR_CACHE_MONITOR=userfaultfd          # Frontier uses kdreg2; check that LUMI's libfabric supports it before switching
+export FI_CXI_DISABLE_HOST_REGISTER=1           # avoids RCCL deadlocks (HPE RCCL tuning guide)
+export FI_CXI_DEFAULT_CQ_SIZE=524288            # the next three are the Frontier template's values
+export FI_CXI_DEFAULT_TX_SIZE=16384
+export FI_CXI_RX_MATCH_MODE=hybrid
+
+# MIOpen and Triton caches go to node-local /tmp: MIOpen's database fails on Lustre (file locking).
+# /tmp on LUMI-G is in RAM and counts against the job's memory.
+export MIOPEN_USER_DB_PATH="/tmp/$USER-miopen-${SLURM_JOB_ID:-0}"
+export MIOPEN_CUSTOM_CACHE_DIR="$MIOPEN_USER_DB_PATH"

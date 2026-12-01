@@ -1,0 +1,6 @@
+#!/bin/bash
+# Run a command inside the LUMI AI Factory container, with the X-MoE venv active.
+#   lumi/xrun python -c 'import deepspeed'
+# Source lumi/env.sh first: it sets XMOE_SIF and XMOE_VENV and loads the bindings module.
+exec singularity exec "${XMOE_SIF:?source lumi/env.sh first}" \
+    bash -c 'source "$XMOE_VENV/bin/activate" && exec "$@"' bash "$@"

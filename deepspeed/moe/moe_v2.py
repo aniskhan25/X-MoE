@@ -3,6 +3,7 @@ from deepspeed.utils import logger
 from deepspeed.utils.bwc import bwc_tensor_model_parallel_world_size
 from typing import Callable, Dict, TYPE_CHECKING, Any, Optional, Tuple, Union
 
+import os
 import sys
 import torch
 from torch import Tensor
@@ -46,6 +47,21 @@ DISPATCH_TIMER = 'dispatch_gemm'
 COMBINE_TIMER = 'combine_gemm'
 EXPERTS_TIMER = 'experts'
 
+# XMOE_LOG_TOKEN_DROP=1 prints the share of routed tokens that the capacity limit drops. The TFLOPs in the
+# training log count every token at top-k, but the padding-free path does not compute dropped tokens.
+_LOG_TOKEN_DROP = os.environ.get("XMOE_LOG_TOKEN_DROP") == "1"
+_token_drop_stats = [0, 0, 0]  # kept, routed, gate calls
+
+
+def _log_token_drop(kept, routed):
+    _token_drop_stats[0] += kept
+    _token_drop_stats[1] += routed
+    _token_drop_stats[2] += 1
+    if _token_drop_stats[2] % 500 == 0 and os.environ.get("LOCAL_RANK", "0") == "0":
+        dropped = 100 * (1 - _token_drop_stats[0] / _token_drop_stats[1])
+        print(f"[token-drop] rank {os.environ.get('RANK')}: {dropped:.2f} % of routed tokens dropped "
+              f"over {_token_drop_stats[2]} gate calls", flush=True)
+
 def topkgating_unbalanced(
     logits: Tensor,
     k: int,
@@ -83,6 +99,8 @@ def topkgating_unbalanced(
             capacity = _capacity(scores, torch.tensor(capacity_factor * k), torch.tensor(min_capacity))
             # print(f"capacity is {capacity}")
             indices, bin_ids, bins, tokens_per_expert = indices_and_bins_and_drop(n_experts, top_experts, expert_weights, capacity)
+            if _LOG_TOKEN_DROP:
+                _log_token_drop(indices.numel(), top_experts.numel())
         else:
             indices, bin_ids, bins, tokens_per_expert = indices_and_bins(n_experts, top_experts)
             

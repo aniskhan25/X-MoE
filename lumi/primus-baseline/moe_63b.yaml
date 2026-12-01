@@ -1,0 +1,67 @@
+# Megatron-Core MoE baseline (Primus v26.10.0) for the X-MoE 63B model, with X-MoE-4D's layout on 32 GCDs:
+# PP4 x EP8, MBS 1, GBS 1024, every layer recomputed (as `run_exp_training.sh training X-MoE-4D no_planner`).
+# Model shape from Megatron-DeepSpeed-X-MoE/examples_xmoe_4d/utils/model_registry.py ("63B").
+#   sbatch -N 4 lumi/primus-baseline/run_multinode.sh lumi/primus-baseline/moe_63b.yaml
+work_group: lumi
+user_name: ${USER:unknown}
+exp_name: xmoe-63b-megatron-core
+workspace: ${PRIMUS_WORKSPACE:./output}
+modules:
+  pre_trainer:
+    framework: megatron
+    config: pre_trainer.yaml
+    model: language_model.yaml
+    overrides:
+      # --- model: GPT with fine-grained MoE in every layer, GELU experts, LayerNorm, RoPE, tied embeddings
+      num_layers: 32
+      hidden_size: 5120
+      ffn_hidden_size: 1536
+      num_attention_heads: 40
+      seq_length: 4096
+      max_position_embeddings: 4096
+      position_embedding_type: rope
+      apply_rope_fusion: true
+      normalization: LayerNorm
+      swiglu: false
+      add_bias_linear: false
+      untie_embeddings_and_output_weights: false
+      vocab_size: 50257            # GPT-2 vocabulary, as X-MoE
+      num_experts: 128
+      moe_ffn_hidden_size: 1536
+      moe_router_topk: 6
+      moe_layer_freq: 1
+      moe_grouped_gemm: true
+      moe_token_dispatcher_type: alltoall
+      moe_router_load_balancing_type: aux_loss
+      moe_aux_loss_coeff: 1.0e-3   # X-MoE's --moe-loss-coeff
+      moe_expert_capacity_factor: 1.25   # X-MoE drops tokens above 1.25x the even share, without padding
+      moe_token_drop_policy: probs
+      moe_pad_expert_input_to_capacity: false
+
+      # --- parallelism and batch
+      tensor_model_parallel_size: 1
+      pipeline_model_parallel_size: 4
+      expert_model_parallel_size: 8
+      sequence_parallel: false
+      micro_batch_size: 1
+      global_batch_size: 1024
+      recompute_granularity: full
+      recompute_method: uniform
+      recompute_num_layers: 1
+
+      # --- run: 15 iterations on mock data, as X-MoE's throughput runs
+      train_iters: 15
+      lr_warmup_iters: 2
+      log_throughput: true
+      mock_data: true
+      tokenizer_type: NullTokenizer
+      tokenizer_model: null
+      transformer_impl: transformer_engine
+      finetune: false
+      auto_continue_train: false
+      load: null
+      save: null
+      disable_last_saving: true
+      disable_wandb: true
+      disable_tensorboard: true
+      distributed_timeout_minutes: 20
