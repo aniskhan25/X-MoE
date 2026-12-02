@@ -22,7 +22,7 @@
 set -euo pipefail
 CONFIG=$(realpath "${1:?usage: sbatch ... run_multinode.sh <config.yaml>}")
 export XMOE_IMAGE=r72
-source "${XMOE_REPO:?source lumi/env.sh first}/lumi/env.sh"
+source "${XMOE_REPO:-$SLURM_SUBMIT_DIR}/lumi/env.sh"   # submit from the repo root
 DEMO_ROOT=$(realpath "${PRIMUS_DEMO:?set PRIMUS_DEMO to your primus-demo checkout}")
 [ -d "$DEMO_ROOT/Primus" ] || { echo "run 'bash setup.sh' in $DEMO_ROOT first" >&2; exit 1; }
 
