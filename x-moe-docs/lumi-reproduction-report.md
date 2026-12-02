@@ -60,6 +60,17 @@ not counted), and the 191.5 TFLOP/s peak is the MI250X's 383 TFLOP/s BF16 split 
 5. The strong-scaling batch (19,200 sequences) and the 173B weak-scaling batches are not in the scripts.
 6. ELM-PP may change the global batch (`effective_global_batch_size`); compare the batch each run actually used.
 
+## Tier 0 runs (one node, r64 image)
+
+| Job | What | Result |
+|---|---|---|
+| 24208001 | Grouped-GEMM correctness (`tests/xmoe/test_grouped_gemm.py`), Triton path | Pass. Relative error 1.7e-3; experts with no tokens get a gradient of exactly 0 |
+| 24207994 | `env_validate`, first try | Failed at start: FirecREST's `SLURM_SUBMIT_DIR` is not the job's working directory. The checkout path is now written into the job script |
+| 24212845 | `env_validate`: 10B, PP2×EP4, GBS 64, 10 iterations | Pass. Loss 11.034 → 10.989. Iterations 2–10 take 5.9–7.4 s at 20.5–25.8 TFLOP/s per GCD, 10.7–13.5 % MFU on the last stage. Peak memory 26.6 GB reserved. Each rank is bound to the 7 cores of the CCD next to its GCD. RCCL 2.22.3 uses aws-ofi-rccl 1.4.0 on the `cxi` provider (Slingshot), not sockets |
+
+The first `env_validate` spent 796 s of its 15 minutes compiling Megatron's fused kernels for 11 GPU targets.
+`lumi/env.sh` now sets `PYTORCH_ROCM_ARCH=gfx90a`, and the build is cached in the checkout after the first run.
+
 ## 3. Frontier against LUMI profiles
 
 Single-node per-layer forward times (`utils/compare_profiles.py`), LUMI / Frontier:
@@ -85,7 +96,7 @@ Single-node per-layer forward times (`utils/compare_profiles.py`), LUMI / Fronti
 
 | Tier | Planned GPU-hours | Used | Decision |
 |---|---|---|---|
-| 0 | ~100 | | |
+| 0 | ~100 | ~1.5 so far (env_validate 1.1, kernel test 0.2, failed start ~0) | approved |
 | 1 | ~500 | | |
 | 2 | ~2–3k | | |
 | 3 | ~6–10k | | |
