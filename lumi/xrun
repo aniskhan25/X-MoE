@@ -1,9 +1,12 @@
 #!/bin/bash
 # Run a command inside the LUMI AI Factory container, with the X-MoE venv active.
 #   lumi/xrun python -c 'import deepspeed'
-# Source lumi/env.sh first: it sets XMOE_SIF and XMOE_VENV and loads the bindings module.
-# The checkout goes first on PYTHONPATH: the image's Megatron-Core also installs a `megatron` package, and
-# without this `megatron.core` resolves to the image's copy even with the editable install.
-export PYTHONPATH="$XMOE_REPO/Megatron-DeepSpeed-X-MoE:$XMOE_REPO${PYTHONPATH:+:$PYTHONPATH}"
-exec singularity exec "${XMOE_SIF:?source lumi/env.sh first}" \
-    bash -c 'source "$XMOE_VENV/bin/activate" && exec "$@"' bash "$@"
+# Source lumi/env.sh first: it sets XMOE_SIF, XMOE_VENV, XMOE_REPO and loads the bindings module.
+#
+# The image sets PYTHONPATH to its own site-packages (/opt/venv), ahead of the venv, and the host's PYTHONPATH
+# does not reach the container. The image's Megatron-Core installs a `megatron` package too, so without the
+# checkout first on PYTHONPATH, `megatron` becomes a namespace package and `megatron.core` the image's copy.
+exec singularity exec "${XMOE_SIF:?source lumi/env.sh first}" bash -c '
+    source "$XMOE_VENV/bin/activate"
+    export PYTHONPATH="$XMOE_REPO/Megatron-DeepSpeed-X-MoE:$XMOE_REPO${PYTHONPATH:+:$PYTHONPATH}"
+    exec "$@"' bash "$@"
