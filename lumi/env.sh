@@ -31,6 +31,9 @@ unset _laif
 
 export XMOE_VENV="$XMOE4D_ROOT/venv-$XMOE_IMAGE"
 export TORCH_EXTENSIONS_DIR="$XMOE4D_ROOT/torch-extensions-$XMOE_IMAGE"
+# Build JIT extensions (Megatron fused kernels, DeepSpeed ops) for MI250X only. Unset, torch builds for all
+# 11 ROCm targets it supports: 13 of the 15 minutes of the first env_validate run went into that.
+export PYTORCH_ROCM_ARCH=gfx90a
 
 module --force purge
 module load Local-LAIF lumi-aif-singularity-bindings
