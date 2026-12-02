@@ -12,7 +12,7 @@
 #SBATCH --mem=0
 #SBATCH -o a2a-bench-%j.out
 set -euo pipefail
-source "${XMOE_REPO:-$SLURM_SUBMIT_DIR}/lumi/env.sh"   # submit from the repo root
+source "${XMOE_REPO:-$PWD}/lumi/env.sh"   # run from the repo root (sbatch there, or FirecREST working_dir)
 export MASTER_ADDR=$(scontrol show hostnames "$SLURM_JOB_NODELIST" | head -n 1) MASTER_PORT=29500
 export NCCL_DEBUG=${NCCL_DEBUG:-WARN}
 CPU_BIND="mask_cpu:0xfe000000000000,0xfe00000000000000,0xfe0000,0xfe000000,0xfe,0xfe00,0xfe00000000,0xfe0000000000"
