@@ -79,5 +79,29 @@ def main():
                   f" {sum(t):8.3f} | {flops / t[2] / 1e9:6.1f}")
 
 
+def rotary_fused():
+    """Megatron's eager rotary against apex's fused kernel (same [s b h d] / [s 1 1 d] layout), forward + backward."""
+    from apex.transformer.functional import fused_apply_rotary_pos_emb
+
+    print(f"\n{'heads':>5} {'mbs':>3} | rotary fwd+bwd ms: {'eager':>7} {'apex':>7} | max |diff| out, grad")
+    rope = rotary_freqs(HEAD_DIM, SEQ)
+    for heads in (40, 56):
+        for mbs in (1, 2, 4, 8):
+            x = torch.randn(SEQ, mbs, heads, HEAD_DIM, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+            g = torch.randn_like(x)
+            res = {}
+            for name, f in (("eager", apply_rotary_pos_emb), ("apex", fused_apply_rotary_pos_emb)):
+                x.grad = None
+                out = f(x, rope)
+                out.backward(g)
+                res[name] = (out.detach(), x.grad.clone())
+                res[name + "_ms"] = timed(lambda: f(x, rope).backward(g))
+            d_out = (res["eager"][0] - res["apex"][0]).abs().max().item()
+            d_grad = (res["eager"][1] - res["apex"][1]).abs().max().item()
+            print(f"{heads:>5} {mbs:>3} | {'':>18} {res['eager_ms']:7.3f} {res['apex_ms']:7.3f} | {d_out:.2e}, {d_grad:.2e}")
+
+
 if __name__ == "__main__":
     main()
+    if not os.environ.get("FLASH_ATTENTION_TRITON_AMD_ENABLE"):
+        rotary_fused()
