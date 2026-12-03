@@ -77,9 +77,31 @@ Single-node per-layer forward times (`utils/compare_profiles.py`), LUMI / Fronti
 
 | Model shape | GEMM | all-to-all | Notes |
 |---|---|---|---|
-| 63B (d5120, e128) | | | |
+| 63B (d5120, e128) | 0.97 (MBS 1–2) | 1.02 | Expert GEMMs 0.80, attention 1.35; the two roughly cancel. MBS 3–8 pending |
 | 173B (d7168, e256) | | | |
 | 1T (d7168, e512) | | | |
+
+### Attention on one GCD (`tests/xmoe/bench_attention.py`, jobs 24230080, 24230262, 24230550)
+
+Megatron's `attn_gemm` timer covers the rotary embedding, the layout copies and the flash-attention forward. At
+the 63B shape (40 heads, seq 4096, causal, bf16), micro-batch 1:
+
+| Part | Time (ms) |
+|---|---|
+| Rotary embedding on q and k, eager PyTorch | 1.55 |
+| flash-attn 2.8.4 forward, CK backend (default) | 1.97 (87 TFLOP/s) |
+| flash-attn 2.8.4 forward, Triton backend | 3.83 (45 TFLOP/s) |
+
+- Keep the CK backend.
+- The rotary embedding is about 40 % of the attention timer.
+- apex's fused RoPE kernel, which ships in the container, gives the same output and gradient bit for bit,
+  including on the strided QKV views used in training. Forward + backward per tensor is 1.66 → 0.41 ms at
+  micro-batch 1 and 12.8 → 3.6 ms at micro-batch 8.
+- The kernel is enabled with `XMOE_FUSED_ROPE=1`; it is off by default, so reproduction runs keep the original
+  code.
+- The remaining gap to Frontier's attention timer (LUMI 5.0 ms against Frontier 3.8 ms at micro-batch 1) cannot
+  be attributed without Frontier access. One possible cause is flash-attn 2.8.3 built from source there against
+  2.8.4 prebuilt here.
 
 ## 4. LUMI-specific tuning
 
@@ -91,6 +113,8 @@ Single-node per-layer forward times (`utils/compare_profiles.py`), LUMI / Fronti
 | Planner re-profiled on LUMI against Frontier profiles | | |
 | Placement within one Dragonfly group (`--switches`) | | |
 | r72 image (ROCm 7.2) against r64 | | |
+| `PYTORCH_ROCM_ARCH=gfx90a` for JIT builds | 796 s fused-kernel compile | 123 s first build, 9 s cached |
+| Fused RoPE (`XMOE_FUSED_ROPE=1`), not LUMI-specific | 1.66 ms per tensor (MBS 1) | 0.41 ms, bit-identical; training A/B pending |
 
 ## 5. Budget used
 
