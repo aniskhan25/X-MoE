@@ -99,6 +99,11 @@ def rotary_fused():
             d_out = (res["eager"][0] - res["apex"][0]).abs().max().item()
             d_grad = (res["eager"][1] - res["apex"][1]).abs().max().item()
             print(f"{heads:>5} {mbs:>3} | {'':>18} {res['eager_ms']:7.3f} {res['apex_ms']:7.3f} | {d_out:.2e}, {d_grad:.2e}")
+    # In training q and k are strided views of the fused QKV output; check the fused kernel on such a view.
+    qkv = torch.randn(SEQ, 2, 40, 3 * HEAD_DIM, device="cuda", dtype=torch.bfloat16)
+    q = qkv[..., :HEAD_DIM]
+    diff = (apply_rotary_pos_emb(q, rope) - fused_apply_rotary_pos_emb(q, rope)).abs().max().item()
+    print(f"strided view (as in training): max |diff| {diff:.2e}")
 
 
 if __name__ == "__main__":
