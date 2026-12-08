@@ -1,6 +1,9 @@
 #!/bin/bash
-# Which libfabric/RCCL settings let the image's aws-ofi plugin start on Slingshot (instead of RCCL falling back
-# to sockets)? One node, two GCDs: RCCL initialises its network plugin even on one node. Submit from the repo root.
+# Does RCCL in a given image start its aws-ofi plugin on Slingshot, or fall back to sockets? One node, two GCDs:
+# RCCL initialises its network plugin even on one node. Submit from the repo root.
+#
+# Run 24309083 (2026-12-08) showed that no FI_* or NCCL_* setting of lumi/env.sh matters for r72t213: every
+# variant failed with "Couldn't create domain. RC: -38". This run compares images and plugin options.
 #SBATCH -J net-probe
 #SBATCH -p small-g
 #SBATCH -t 0:15:00
@@ -12,21 +15,23 @@
 set -uo pipefail
 source "${XMOE_REPO:-$PWD}/lumi/env.sh"
 export MASTER_ADDR=$(hostname) MASTER_PORT=29500 NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,NET
-echo "image $XMOE_IMAGE"
+laif=/appl/local/laifs/containers
+declare -A SIF=(
+    [r72t213]=$XMOE_SIF
+    [r72]=$laif/lumi-multitorch-u24r72f21m50t211-20261028_090706/lumi-multitorch-plus-u24r72f21m50t211-20261028_090706.sif
+    [r64]=$laif/lumi-multitorch-u24r64f21m43t29-20261123_101228/lumi-multitorch-full-u24r64f21m43t29-20261123_101228.sif
+)
 
-probe() {   # probe <label> <env args...>
-    local label=$1; shift
-    echo "=== $label"
+probe() {   # probe <image> <label> <env args...>
+    local image=$1 label=$2; shift 2
+    echo "=== $image: $label"
     srun -n2 env "$@" bash -c 'export RANK=$SLURM_PROCID LOCAL_RANK=$SLURM_LOCALID WORLD_SIZE=$SLURM_NTASKS
-        exec "$XMOE_REPO/lumi/xrun" python "$XMOE_REPO/tests/xmoe/net_probe.py"' 2>&1 |
-        grep -E "transport protocol|Couldn't|exception|Assigned NET plugin|all_reduce ok|Error" | sort | uniq -c | head -8
+        exec singularity exec "$0" python "$XMOE_REPO/tests/xmoe/net_probe.py"' "${SIF[$image]}" 2>&1 |
+        grep -E "Initializing aws-ofi|Using aws-ofi|transport protocol|Couldn't|exception|Assigned NET plugin|Using network|all_reduce ok|cxip|Error" |
+        sed 's/^\[[^]]*\] //; s/nid[0-9]*:[0-9]*:[0-9]* \[[0-9]\] //' | sort | uniq -c | head -25
 }
 
-probe "lumi/env.sh as is"
-probe "FI_MR_CACHE_MONITOR unset" -u FI_MR_CACHE_MONITOR
-probe "FI_MR_CACHE_MONITOR=kdreg2" FI_MR_CACHE_MONITOR=kdreg2
-probe "FI_MR_CACHE_MONITOR=memhooks" FI_MR_CACHE_MONITOR=memhooks
-probe "FI_CXI_DISABLE_HOST_REGISTER unset" -u FI_CXI_DISABLE_HOST_REGISTER
-probe "OFI_NCCL_PROTOCOL=RDMA" OFI_NCCL_PROTOCOL=RDMA
-probe "image defaults (no FI_*, no NCCL_NET_GDR_LEVEL)" -u FI_MR_CACHE_MONITOR -u FI_CXI_DISABLE_HOST_REGISTER \
-    -u FI_CXI_DEFAULT_CQ_SIZE -u FI_CXI_DEFAULT_TX_SIZE -u FI_CXI_RX_MATCH_MODE -u NCCL_NET_GDR_LEVEL
+probe r64 "control: older plugin (aws-ofi-rccl 1.4.0)"
+probe r72 "previous plus image (aws-ofi-nccl 1.21.1)"
+probe r72t213 "OFI_NCCL_DISABLE_DMABUF=1" OFI_NCCL_DISABLE_DMABUF=1
+probe r72t213 "libfabric cxi log" FI_LOG_LEVEL=warn FI_LOG_PROV=cxi
