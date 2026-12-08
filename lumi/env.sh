@@ -43,6 +43,11 @@ module --force purge
 module load Local-LAIF lumi-aif-singularity-bindings
 
 # --- Network (RCCL over Slingshot-11). The container ships the aws-ofi plugin. ---
+# With aws-ofi-nccl (r72, r72t213) RCCL logs "Using network Socket" in one-node jobs: Slurm gives a step that
+# stays on one node no Slingshot VNI (no SLINGSHOT_VNIS), so libfabric's cxi provider cannot open a domain. That
+# is harmless, because GPUs in a node talk over xGMI. Steps that span nodes get a VNI and use "Libfabric"
+# (lumi/net_probe.sbatch, lumi/net_probe_2node.sbatch; jobs 24309083, 24309393, 24309876). r64's aws-ofi-rccl
+# 1.4.0 opens the domain without a VNI. To check a multi-node run, grep rank_0.log for "Using network".
 export NCCL_SOCKET_IFNAME=hsn0,hsn1,hsn2,hsn3   # without it, RCCL bootstraps over the management NIC
 export NCCL_NET_GDR_LEVEL=PHB
 export FI_MR_CACHE_MONITOR=userfaultfd          # Frontier uses kdreg2; check that LUMI's libfabric supports it before switching

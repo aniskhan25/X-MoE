@@ -71,6 +71,20 @@ not counted), and the 191.5 TFLOP/s peak is the MI250X's 383 TFLOP/s BF16 split 
 The first `env_validate` spent 796 s of its 15 minutes compiling Megatron's fused kernels for 11 GPU targets.
 `lumi/env.sh` now sets `PYTORCH_ROCM_ARCH=gfx90a`, and the build is cached in the checkout after the first run.
 
+### Image switch to r72t213 (2026-12-08)
+
+The user switched the work to the LAIF plus image of 2026-12-03 (ROCm 7.2.4, torch 2.13, flash-attn 2.8.3,
+Transformer Engine 2.19, aws-ofi-nccl 1.23.0).
+
+| Job | What | Result |
+|---|---|---|
+| 24308905 | `lumi/check_image.sbatch`: imports, grouped GEMM, attention | Pass. flash-attn 2.8.3 runs at the same 87 TFLOP/s as 2.8.4, so the attention gap to Frontier is not the flash-attn version |
+| 24308906 | `env_validate` | Pass. 23.5 TFLOP/s per GCD (12.3 % MFU) against about 23 on r64. Loss is the same to four digits (11.0338 → 10.9895) |
+| 24309083, 24309393 | One-node network probes | RCCL falls back to sockets with aws-ofi-nccl 1.21.1 and 1.23.0, whatever the FI_* and NCCL_* settings: libfabric cxi finds no VNI (`cxip_gen_auth_key failed: -38`). r64's aws-ofi-rccl 1.4.0 works |
+| 24309876 | Two-node network probe | A step over two nodes gets `SLINGSHOT_VNIS` and RCCL uses the Libfabric plugin. The socket fallback happens only in one-node jobs, where it does not matter |
+
+The plugin uses its SENDRECV protocol by default. `OFI_NCCL_PROTOCOL=RDMA` is a tuning candidate for multi-node runs.
+
 ## 3. Frontier against LUMI profiles
 
 Single-node per-layer forward times (`utils/compare_profiles.py`), LUMI / Frontier:
