@@ -4,7 +4,7 @@
 # the X-MoE DeepSpeed fork and Megatron-DeepSpeed-X-MoE as editable installs; the fork shadows the
 # container's DeepSpeed.
 #
-#   source lumi/env.sh            # XMOE_IMAGE=r64 (default) or r72; account project_462000131,
+#   source lumi/env.sh            # XMOE_IMAGE=r72t213 (default), r64 or r72; account project_462000131,
 #                                 # venvs in /scratch/project_462000131/anisrahm (see lumi/env.sh)
 #   ./setup_env_lumi.sh                                   # login node: venv + installs (needs internet)
 #   srun -p small-g -N1 -n1 -c7 --gpus-per-node=1 --mem=60G -t 0:15:00 ./setup_env_lumi.sh verify

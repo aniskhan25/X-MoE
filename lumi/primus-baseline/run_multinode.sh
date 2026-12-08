@@ -7,7 +7,8 @@
 #    /scratch/project_462000131/anisrahm/primus-demo)
 #   sbatch -N 4 lumi/primus-baseline/run_multinode.sh lumi/primus-baseline/moe_63b.yaml
 #
-# Uses the r72 "plus" image of primus-demo (Transformer Engine, Primus v26.10.0, Megatron Core 0.19.2).
+# Uses the image lumi/env.sh selects (default r72t213, a "plus" image with Transformer Engine), so X-MoE and
+# this baseline share one stack. Primus v26.10.0 with its own Megatron-LM (third_party).
 # Compare its iteration time with X-MoE-4D through lumi/model_flops.py, which applies X-MoE's FLOP formula;
 # the TFLOP/s that Megatron Core prints use its own formula.
 #SBATCH -J primus-moe
@@ -21,13 +22,12 @@
 #SBATCH -o primus-moe-%j.out
 set -euo pipefail
 CONFIG=$(realpath "${1:?usage: sbatch ... run_multinode.sh <config.yaml>}")
-export XMOE_IMAGE=r72
 source "${XMOE_REPO:-$PWD}/lumi/env.sh"   # run from the repo root (sbatch there, or FirecREST working_dir)
 DEMO_ROOT=$(realpath "${PRIMUS_DEMO:?set PRIMUS_DEMO to your primus-demo checkout}")
 [ -d "$DEMO_ROOT/Primus" ] || { echo "run 'bash setup.sh' in $DEMO_ROOT first" >&2; exit 1; }
 
 # Create the venv once, before the nodes start (they would race to create it).
-singularity exec "$XMOE_SIF" bash -c '[ -d "$1/.venv" ] || python -m venv --system-site-packages "$1/.venv"' bash "$DEMO_ROOT"
+singularity exec "$XMOE_SIF" bash -c '[ -d "$1/.venv-$2" ] || python -m venv --system-site-packages "$1/.venv-$2"' bash "$DEMO_ROOT" "$XMOE_IMAGE"
 
 # Resolved here: scontrol is not available inside the container.
 export MASTER_ADDR=$(scontrol show hostnames "$SLURM_JOB_NODELIST" | head -n 1) MASTER_PORT=29500
@@ -35,7 +35,7 @@ export MASTER_ADDR=$(scontrol show hostnames "$SLURM_JOB_NODELIST" | head -n 1) 
 srun --kill-on-bad-exit=1 singularity exec "$XMOE_SIF" bash -c '
 set -euo pipefail
 DEMO_ROOT="$1"; CONFIG="$2"
-source "$DEMO_ROOT/.venv/bin/activate"
+source "$DEMO_ROOT/.venv-$XMOE_IMAGE/bin/activate"
 cd "$DEMO_ROOT/Primus"
 export PYTHONPATH="$PWD/third_party/Megatron-LM:$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export PRIMUS_WORKSPACE="$DEMO_ROOT/output"

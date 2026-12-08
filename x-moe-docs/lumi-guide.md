@@ -23,7 +23,7 @@ Factory (LAIF) container, with a venv on top for the X-MoE DeepSpeed fork and Me
 ```bash
 cd /scratch/project_462000131/anisrahm
 git clone --recurse-submodules -b lumi https://github.com/aniskhan25/X-MoE.git && cd X-MoE
-source lumi/env.sh                      # XMOE_IMAGE=r64 (default; ROCm 6.4.4, torch 2.9.1) or r72 (ROCm 7.2)
+source lumi/env.sh                      # XMOE_IMAGE=r72t213 (default; ROCm 7.2.4, torch 2.13), r64 or r72
 ./setup_env_lumi.sh                     # login node, needs internet
 srun -p small-g -N1 -n1 -c7 --gpus-per-node=1 --mem=60G -t 0:15:00 ./setup_env_lumi.sh verify
 ```
@@ -102,6 +102,7 @@ Scheduled LUMI outages (LUMI status service, 2026-12-01):
 - **11-29 January 2027:** software upgrade; LUMI is offline. It installs ROCm 7.2, after which the r64 image may
   stop working.
 
-Tiers 0-2 on the r64 image therefore have to finish by 10 January. The r72 image is the one primus-demo already
-runs on today's driver (one node). After the upgrade, run `XMOE_IMAGE=r72` through `setup_env_lumi.sh` and
-`env_validate` again.
+From 2026-12-08 the default image is r72t213, the "plus" image of 2026-12-03 with ROCm 7.2.4, torch 2.13 and
+Transformer Engine. It is built for the ROCm 7.2 that LUMI moves to in January, and X-MoE and the Primus baseline
+share it. The Tier 0 runs up to 2026-12-04 used r64 (ROCm 6.4.4, torch 2.9.1, the paper's stack); they stay in
+the report as the cross-image reference. After the upgrade, run `env_validate` again.
