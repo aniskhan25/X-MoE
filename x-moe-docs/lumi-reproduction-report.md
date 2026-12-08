@@ -77,7 +77,7 @@ Single-node per-layer forward times (`utils/compare_profiles.py`), LUMI / Fronti
 
 | Model shape | GEMM | all-to-all | Notes |
 |---|---|---|---|
-| 63B (d5120, e128) | 0.97 (MBS 1–2) | 1.02 | Expert GEMMs 0.80, attention 1.35; the two roughly cancel. MBS 3–8 pending |
+| 63B (d5120, e128) | 0.99 (0.96–1.02) | 0.93 (1.02 at MBS 1 → 0.80 at MBS 8) | Expert GEMMs 0.80, attention 1.39, QKV and output projections 0.97–0.98. Jobs 24213264–72 |
 | 173B (d7168, e256) | | | |
 | 1T (d7168, e512) | | | |
 
@@ -103,6 +103,15 @@ the 63B shape (40 heads, seq 4096, causal, bf16), micro-batch 1:
   be attributed without Frontier access. One possible cause is flash-attn 2.8.3 built from source there against
   2.8.4 prebuilt here.
 
+Per-layer forward time over MBS 1–8 matches Frontier within ±4 %, so the planner's cost model carries over to
+LUMI without re-profiling. The components do not match, though:
+- Expert GEMMs are 20 % faster on LUMI.
+- Attention is 39 % slower.
+- The all-to-all inside a node is up to 20 % faster at large micro-batches.
+
+These point at the software stack (ROCm 6.4, flash-attn 2.8.4, RCCL 2.22.3 in the container), not the
+hardware. For the 63B shape the planner would see almost the same totals, so its plans should not change.
+
 ## 4. LUMI-specific tuning
 
 | Change | Baseline | Result |
@@ -120,7 +129,7 @@ the 63B shape (40 heads, seq 4096, causal, bf16), micro-batch 1:
 
 | Tier | Planned GPU-hours | Used | Decision |
 |---|---|---|---|
-| 0 | ~100 | ~1.5 so far (env_validate 1.1, kernel test 0.2, failed start ~0) | approved |
+| 0 | ~100 | ~6.5 so far (env_validate 1.1, 63B profiles 4.5, kernel and attention tests 0.4) | approved |
 | 1 | ~500 | | |
 | 2 | ~2–3k | | |
 | 3 | ~6–10k | | |
