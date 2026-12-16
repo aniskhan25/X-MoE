@@ -136,6 +136,35 @@ use the LUMI profiles (`scripts-lumi/planner_profiling_cache_lumi_r72t213`, 15 f
 Frontier's 173B MBS 8 profile exists, so that micro-batch fit there; on LUMI with r72t213 it does not, which
 the planner's memory model must reflect at Tier 2.
 
+### All-to-all inside and across nodes (`lumi/bench_alltoall.sbatch`, jobs 24555132, 24555717)
+
+16 nodes on `standard-g`, r72t213. Each EP group of contiguous ranks runs `all_to_all_single` at the same time
+as the others, as in training; the time is the median of 20 iterations on the slowest group. RCCL uses the
+Libfabric plugin (aws-ofi-nccl, SENDRECV protocol) on every run. Time per all-to-all at the message each rank
+sends for one layer at MBS 1:
+
+| EP | Nodes | 63B (252 MB) | 173B / 537B / 1T (470 MB) | GB/s per rank (173B) | Against EP 8 |
+|---|---|---|---|---|---|
+| 8 | 1 | 3.9 ms | 6.8 ms | 69 | 1× |
+| 16 | 2 | 14.5 ms | 24.6 ms | 19.1 | 3.6× |
+| 32 | 4 | 25.7 ms | 43.0 ms | 10.9 | 6.3× |
+| 64 | 8 | 33.4 ms | 54.0 ms | 8.7 | 7.9× |
+| 128 | 16 | 29.4 ms | 53.9 ms | 8.7 | 7.9× |
+
+- The paper's premise holds on LUMI: once the all-to-all leaves the node it is 3.6× slower at 2 nodes and
+  about 8× slower from 8 nodes on. Across nodes each node moves 70–76 GB/s, about three quarters of its four
+  NICs' 100 GB/s.
+- Four all-to-alls per layer (forward and backward dispatch and combine) would add 100 ms (63B shape) to
+  190 ms (173B shape) per layer at EP 128 against EP 8. The paper's EP sweep grows by 157 ms per layer
+  (84 → 241 ms), the same order.
+- Three sweeps in two jobs agree within 2 % at layer-size messages.
+- Small messages (1–16 MB) take about 10 ms at EP 64 but 1–2 ms at EP 128, in all three sweeps. This does not
+  affect layer-size messages and is not explained yet.
+- `OFI_NCCL_PROTOCOL=RDMA` fails at the first collective (`fi_writedata failed; RC: -38, Function not
+  implemented`): the Slingshot provider does not support it, so SENDRECV is the only protocol.
+- Dropping `NCCL_SOCKET_IFNAME` and `NCCL_NET_GDR_LEVEL` changes nothing (within 2 %) on r72t213. `lumi/env.sh`
+  keeps them: they are harmless and the r64 image needs them.
+
 ## 4. LUMI-specific tuning
 
 | Change | Baseline | Result |
@@ -143,6 +172,8 @@ the planner's memory model must reflect at Tier 2.
 | CPU binding against none (`-c6`) | | |
 | `FI_MR_CACHE_MONITOR` userfaultfd against kdreg2 | | |
 | `NCCL_CROSS_NIC`, FI_CXI queue sizes | | |
+| `OFI_NCCL_PROTOCOL=RDMA` against the default SENDRECV (r72t213) | SENDRECV | RDMA not supported by the cxi provider; job fails |
+| Without `NCCL_SOCKET_IFNAME`, `NCCL_NET_GDR_LEVEL` (r72t213) | env.sh settings | No change in all-to-all time, EP 8–128 |
 | Planner re-profiled on LUMI against Frontier profiles | | |
 | Placement within one Dragonfly group (`--switches`) | | |
 | r72t213 image (ROCm 7.2.4) against r64 | r64 one-node profiles, 63B | GEMM 0.98, all-to-all 1.02: no change; env_validate 23.5 against about 23 TFLOP/s per GCD |
@@ -153,7 +184,7 @@ the planner's memory model must reflect at Tier 2.
 
 | Tier | Planned GPU-hours | Used | Decision |
 |---|---|---|---|
-| 0 | ~100 | ~19.5 so far (r64: env_validate 1.1, 63B profiles 4.5, kernel and attention tests 0.4; r72t213: image checks and network probes 0.3, 63B profiles 5.9, 173B profiles 6.8) | approved |
+| 0 | ~100 | ~26 (r64: env_validate 1.1, 63B profiles 4.5, kernel and attention tests 0.4; r72t213: image checks and network probes 0.3, 63B profiles 5.9, 173B profiles 6.8, 16-node all-to-all benchmark 6.3). Complete | approved |
 | 1 | ~500 | | |
 | 2 | ~2–3k | | |
 | 3 | ~6–10k | | |
