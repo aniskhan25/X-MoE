@@ -92,7 +92,9 @@ Single-node per-layer forward times (`utils/compare_profiles.py`), LUMI / Fronti
 | Model shape | GEMM | all-to-all | Notes |
 |---|---|---|---|
 | 63B (d5120, e128) | 0.99 (0.96–1.02) | 0.93 (1.02 at MBS 1 → 0.80 at MBS 8) | Expert GEMMs 0.80, attention 1.39, QKV and output projections 0.97–0.98. Jobs 24213264–72 |
-| 173B (d7168, e256) | | | |
+| 63B, r72t213 image | 0.95 (0.94–0.99) | 0.93 (0.98 at MBS 1 → 0.82 at MBS 8) | Against the r64 LUMI profiles: total GEMM 0.98, all-to-all 1.02, every part within ±8 %. The image switch does not change the one-node profile. Jobs 24310137, 24310143–49 |
+| 173B (d7168, e256), r72t213, MBS 1–7 | 0.92 (1.05 at MBS 1 → 0.82 at MBS 7) | 0.90 (1.18 → 0.70) | Expert GEMMs 0.72 (1.02 → 0.51), attention 1.40, QKV and output projections 0.96. Jobs 24310151–57 |
+| 173B, MBS 8 | — | — | Job 24310158 ran out of GPU memory on rank 0 at iteration 5 (58.9 GB reserved, a 6.1 GB allocation failed). The profile it wrote came from 4 warm-up iterations and was removed. The job still ended COMPLETED; the job script now exits with the training status and writes no profile after a failure |
 | 1T (d7168, e512) | | | |
 
 ### Attention on one GCD (`tests/xmoe/bench_attention.py`, jobs 24230080, 24230262, 24230550)
@@ -126,6 +128,14 @@ LUMI without re-profiling. The components do not match, though:
 These point at the software stack (ROCm 6.4, flash-attn 2.8.4, RCCL 2.22.3 in the container), not the
 hardware. For the 63B shape the planner would see almost the same totals, so its plans should not change.
 
+173B on r72t213: LUMI is faster than Frontier from MBS 3 up, by 18 % in GEMM time and 30 % in all-to-all
+time at MBS 7. Most of it is the expert GEMMs: on Frontier their time per layer grows faster than the
+micro-batch (×7.4 from MBS 1 to 7), on LUMI slower (×3.7). Attention is again 40 % slower. Unlike 63B, the
+totals differ enough that the planner would see cheaper large micro-batches on LUMI, so plans for 173B should
+use the LUMI profiles (`scripts-lumi/planner_profiling_cache_lumi_r72t213`, 15 files) rather than Frontier's.
+Frontier's 173B MBS 8 profile exists, so that micro-batch fit there; on LUMI with r72t213 it does not, which
+the planner's memory model must reflect at Tier 2.
+
 ## 4. LUMI-specific tuning
 
 | Change | Baseline | Result |
@@ -135,7 +145,7 @@ hardware. For the 63B shape the planner would see almost the same totals, so its
 | `NCCL_CROSS_NIC`, FI_CXI queue sizes | | |
 | Planner re-profiled on LUMI against Frontier profiles | | |
 | Placement within one Dragonfly group (`--switches`) | | |
-| r72 image (ROCm 7.2) against r64 | | |
+| r72t213 image (ROCm 7.2.4) against r64 | r64 one-node profiles, 63B | GEMM 0.98, all-to-all 1.02: no change; env_validate 23.5 against about 23 TFLOP/s per GCD |
 | `PYTORCH_ROCM_ARCH=gfx90a` for JIT builds | 796 s fused-kernel compile | 123 s first build, 9 s cached |
 | Fused RoPE (`XMOE_FUSED_ROPE=1`), not LUMI-specific | 1.66 ms per tensor (MBS 1) | 0.41 ms, bit-identical; training A/B pending |
 
@@ -143,7 +153,7 @@ hardware. For the 63B shape the planner would see almost the same totals, so its
 
 | Tier | Planned GPU-hours | Used | Decision |
 |---|---|---|---|
-| 0 | ~100 | ~6.5 so far (env_validate 1.1, 63B profiles 4.5, kernel and attention tests 0.4) | approved |
+| 0 | ~100 | ~19.5 so far (r64: env_validate 1.1, 63B profiles 4.5, kernel and attention tests 0.4; r72t213: image checks and network probes 0.3, 63B profiles 5.9, 173B profiles 6.8) | approved |
 | 1 | ~500 | | |
 | 2 | ~2–3k | | |
 | 3 | ~6–10k | | |
