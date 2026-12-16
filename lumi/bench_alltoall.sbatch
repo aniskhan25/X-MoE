@@ -3,9 +3,9 @@
 # 8 x nodes; 16 nodes reaches the paper's EP 128. Submit from the repo root (FirecREST: working_dir = repo root);
 # `sbatch -N 4 lumi/bench_alltoall.sbatch` overrides the node count.
 #
-# Each sweep runs three times: the plugin's default protocol (SENDRECV), OFI_NCCL_PROTOCOL=RDMA, and the default
-# protocol without lumi/env.sh's NCCL_SOCKET_IFNAME / NCCL_NET_GDR_LEVEL (LAIF issue #28 asks whether the newer
-# images still need them). Rank 0 logs which network plugin RCCL picks ("Using network").
+# The sweep runs three times: the plugin's default protocol (SENDRECV); the same without lumi/env.sh's
+# NCCL_SOCKET_IFNAME / NCCL_NET_GDR_LEVEL (LAIF issue #28 asks whether the newer images still need them); and the
+# default again, for the run-to-run spread. Rank 0 logs which network plugin RCCL picks ("Using network").
 #SBATCH -J a2a-bench
 #SBATCH -p standard-g
 #SBATCH -N 16
@@ -26,7 +26,8 @@ echo "image $XMOE_IMAGE, $SLURM_JOB_NUM_NODES nodes: $SLURM_JOB_NODELIST"
 sweep() {   # sweep <label> <port> <env args...>
     local label=$1 port=$2; shift 2
     echo "=== $label"
-    srun -c7 --cpu-bind=$CPU_BIND env MASTER_PORT=$port "$@" bash -c '
+    # env's options (-u) must come before its assignments.
+    srun -c7 --cpu-bind=$CPU_BIND env "$@" MASTER_PORT=$port bash -c '
         export RANK=$SLURM_PROCID LOCAL_RANK=$SLURM_LOCALID WORLD_SIZE=$SLURM_NTASKS
         [ "$RANK" = 0 ] && export NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,NET
         exec "$XMOE_REPO/lumi/xrun" python "$XMOE_REPO/tests/xmoe/bench_alltoall.py"' 2>&1 |
@@ -37,7 +38,9 @@ sweep() {   # sweep <label> <port> <env args...>
 }
 
 status=0
+# OFI_NCCL_PROTOCOL=RDMA is not run: in job 24555132 it failed at the first collective with
+# "NET/OFI fi_writedata failed; RC: -38, Error: Function not implemented" (the cxi provider lacks it).
 sweep "default (SENDRECV)" 29500 || status=1
-sweep "OFI_NCCL_PROTOCOL=RDMA" 29501 OFI_NCCL_PROTOCOL=RDMA || status=1
 sweep "default, without NCCL_SOCKET_IFNAME and NCCL_NET_GDR_LEVEL" 29502 -u NCCL_SOCKET_IFNAME -u NCCL_NET_GDR_LEVEL || status=1
+sweep "default (SENDRECV), repeat" 29501 || status=1
 exit $status
